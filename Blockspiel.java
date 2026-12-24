@@ -135,6 +135,7 @@ public class Blockspiel implements ModInitializer {
                                 .then(Commands.literal("mittel").executes(ctx -> chooseRun(ctx.getSource().getServer(), 7)))
                                 .then(Commands.literal("schwer").executes(ctx -> chooseRun(ctx.getSource().getServer(), 5)))
                                 .then(Commands.literal("ultra").executes(ctx -> chooseRun(ctx.getSource().getServer(), 3))))
+                        .then(Commands.literal("kurz").executes(ctx -> shorten()))
                         .then(Commands.literal("aufgabe").executes(ctx -> answer(ctx.getSource().getServer(), true)))
                         .then(Commands.literal("wuerfel").executes(ctx -> answer(ctx.getSource().getServer(), false)))
                         .then(Commands.literal("einfach").executes(ctx -> choose(ctx.getSource().getServer(), 10, 0, false, 7)))
@@ -154,6 +155,14 @@ public class Blockspiel implements ModInitializer {
             eventEvery = untilEvent = eventMinutes * 60 * 20;
             start(server);
         }
+        return 1;
+    }
+
+    // Option 3: nur die nächste Wartezeit wird halbiert.
+    private int shorten() {
+        if (!taskOpen) return 0;
+        taskOpen = false;
+        untilEvent = Math.min(untilEvent, eventEvery / 2);
         return 1;
     }
 
@@ -254,24 +263,75 @@ public class Blockspiel implements ModInitializer {
         boolean hit = diceUsed && random.nextInt(100) < diceChance;
         diceResult = "Glück gehabt, nichts passiert!";
         if (hit) {
-            int bad = random.nextInt(3);
-            if (bad == 0) {
-                player.getInventory().clearContent();
-                player.inventoryMenu.getCraftSlots().clearContent();
-                player.containerMenu.setCarried(ItemStack.EMPTY);
-                diceResult = "Dein Inventar ist weg!";
-            } else if (bad == 1) {
-                mobTicks = 5 * 60 * 20;
-                diceResult = "5 Minuten lang extra Monster!";
-            } else {
-                run(server, "effect give " + player.getStringUUID() + " minecraft:slowness 180 1");
-                run(server, "effect give " + player.getStringUUID() + " minecraft:mining_fatigue 180 1");
-                diceResult = "3 Minuten Langsamkeit und Abbaulähmung!";
-            }
+            diceResult = badThing(server, player);
         }
         diceUsed = true;
         dicePopups++;
         write(diceFile(server), List.of("benutzt"));
+    }
+
+    private String badThing(MinecraftServer server, ServerPlayer player) {
+        String id = player.getStringUUID();
+        String at = "execute at " + id + " run ";
+        switch (random.nextInt(12)) {
+            case 0 -> {
+                player.getInventory().clearContent();
+                player.inventoryMenu.getCraftSlots().clearContent();
+                player.containerMenu.setCarried(ItemStack.EMPTY);
+                return "Dein Inventar ist weg!";
+            }
+            case 1 -> {
+                mobTicks = 5 * 60 * 20;
+                return "5 Minuten lang extra Monster!";
+            }
+            case 2 -> {
+                effect(server, id, "slowness", 180, 1);
+                effect(server, id, "mining_fatigue", 180, 1);
+                return "Du bist 3 Minuten lahm!";
+            }
+            case 3 -> {
+                effect(server, id, "levitation", 6, 1);
+                return "Du fliegst hoch!";
+            }
+            case 4 -> {
+                // Im Nether unter dem Dach bleiben.
+                String under = player.level().dimension() == Level.NETHER ? "under 100 " : "";
+                run(server, at + "spreadplayers ~ ~ 0 500 " + under + "false " + id);
+                return "Weg teleportiert!";
+            }
+            case 5 -> {
+                effect(server, id, "blindness", 30, 0);
+                return "Du bist blind!";
+            }
+            case 6 -> {
+                effect(server, id, "hunger", 60, 9);
+                return "Riesiger Hunger!";
+            }
+            case 7 -> {
+                effect(server, id, "poison", 20, 0);
+                return "Vergiftet!";
+            }
+            case 8 -> {
+                effect(server, id, "nausea", 30, 0);
+                return "Dir ist schwindelig!";
+            }
+            case 9 -> {
+                run(server, at + "summon lightning_bolt ~ ~ ~");
+                return "Blitzschlag!";
+            }
+            case 10 -> {
+                run(server, at + "summon tnt ~ ~1 ~ {fuse:80}");
+                return "TNT! Lauf!";
+            }
+            default -> {
+                for (int i = 0; i < 6; i++) run(server, at + "summon silverfish ~ ~ ~");
+                return "Silberfische!";
+            }
+        }
+    }
+
+    private void effect(MinecraftServer server, String id, String name, int seconds, int level) {
+        run(server, "effect give " + id + " minecraft:" + name + " " + seconds + " " + level);
     }
 
     private void run(MinecraftServer server, String command) {
