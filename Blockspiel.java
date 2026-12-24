@@ -113,6 +113,11 @@ public class Blockspiel implements ModInitializer {
     private final Map<UUID, Integer> crafted = new HashMap<>();
     private final Set<Integer> locked = new LinkedHashSet<>();   // gesperrte Slots (0-35, ohne Rüstung)
 
+    // Blockvoid: in 3 Minuten den geheimen Block berühren.
+    private boolean voidMode;
+    private Block voidBlock;
+    private final Set<Block> found = new LinkedHashSet<>();
+
     // Nur craftbare Blöcke. Werkbank, Bretter und Ofen fehlen absichtlich.
     private static final List<String> RUN_BLOCKS = List.of(
             "torch", "ladder", "chest", "composter", "barrel", "oak_fence", "oak_door", "oak_stairs",
@@ -135,6 +140,7 @@ public class Blockspiel implements ModInitializer {
                                 .then(Commands.literal("mittel").executes(ctx -> chooseRun(ctx.getSource().getServer(), 7)))
                                 .then(Commands.literal("schwer").executes(ctx -> chooseRun(ctx.getSource().getServer(), 5)))
                                 .then(Commands.literal("ultra").executes(ctx -> chooseRun(ctx.getSource().getServer(), 3))))
+                        .then(Commands.literal("void").executes(ctx -> chooseVoid(ctx.getSource().getServer())))
                         .then(Commands.literal("kurz").executes(ctx -> shorten()))
                         .then(Commands.literal("aufgabe").executes(ctx -> answer(ctx.getSource().getServer(), true)))
                         .then(Commands.literal("wuerfel").executes(ctx -> answer(ctx.getSource().getServer(), false)))
@@ -385,6 +391,69 @@ public class Blockspiel implements ModInitializer {
         return 1;
     }
 
+    private int chooseVoid(MinecraftServer server) {
+        if (!running && !paused) {
+            voidMode = true;
+            runMode = false;
+            interval = 3 * 60 * 20;
+            range = 8 * 16;
+            ultra = false;
+            start(server);
+        }
+        return 1;
+    }
+
+    // Nur Blöcke, die wirklich in der Nähe vorkommen, damit man sie finden kann.
+    private void nextVoidBlock(MinecraftServer server) {
+        ticksLeft = interval;
+        currentZone = zone(server);
+        List<Block> possible = new ArrayList<>();
+        for (Block block : nearby(server)) {
+            String n = BuiltInRegistries.BLOCK.getKey(block).getPath();
+            if (block.defaultBlockState().isAir() || EXCLUDED.contains(n) || !fits(n)) continue;
+            if (banned.contains(block) || found.contains(block)) continue;
+            // Nicht der Block, den gerade jemand berührt.
+            if (server.getPlayerList().getPlayers().stream().anyMatch(p -> touches(p, Set.of(block)))) continue;
+            possible.add(block);
+        }
+        voidBlock = possible.isEmpty() ? null : possible.get(random.nextInt(possible.size()));
+    }
+
+    private void tickVoid(MinecraftServer server) {
+        if (voidBlock == null) {
+            if (server.getTickCount() % 100 == 0) nextVoidBlock(server);
+            return;
+        }
+        for (ServerPlayer player : server.getPlayerList().getPlayers()) {
+            if (player.isSpectator() || !player.isAlive() || !touches(player, Set.of(voidBlock))) continue;
+            found.add(voidBlock);
+            write(voidFile(server), found.stream()
+                    .map(b -> BuiltInRegistries.BLOCK.getKey(b).toString()).toList());
+            say(server, "Gefunden: " + voidBlock.getName().getString());
+            nextVoidBlock(server);
+            return;
+        }
+        if (--ticksLeft <= 0) {
+            say(server, "Nicht gefunden! Gelöscht: " + voidBlock.getName().getString());
+            history.add(voidBlock.getName().getString());
+            write(historyFile(server), history);
+            banned.add(voidBlock);
+            save(server);
+            nextVoidBlock(server);
+            return;
+        }
+        if (ticksLeft % 20 == 0) {
+            int s = ticksLeft / 20;
+            String text = String.format("%02d:%02d | Gefunden: %d", s / 60, s % 60, found.size());
+            for (ServerPlayer player : server.getPlayerList().getPlayers())
+                player.sendOverlayMessage(Component.literal(text));
+        }
+    }
+
+    private Path voidFile(MinecraftServer server) {
+        return server.getWorldPath(LevelResource.ROOT).resolve("blockspiel-void.txt");
+    }
+
     private void nextRunBlock(MinecraftServer server) {
         ticksLeft = interval;
         runDone = false;
@@ -493,8 +562,9 @@ public class Blockspiel implements ModInitializer {
         if (!paused) {
             previous = null;
             ticksLeft = interval;
-            current = runMode ? null : pick(server);
+            current = runMode || voidMode ? null : pick(server);
             if (runMode) nextRunBlock(server);
+            if (voidMode) nextVoidBlock(server);
         }
         running = true;
         paused = false;
@@ -635,6 +705,10 @@ public class Blockspiel implements ModInitializer {
         }
         if (!locked.isEmpty()) keepLocks(server);
         if (!running || taskOpen) return;   // beim Popup steht das Spiel
+        if (voidMode) {
+            tickVoid(server);
+            return;
+        }
         if (runMode) {
             tickRun(server);
             return;
@@ -759,9 +833,15 @@ public class Blockspiel implements ModInitializer {
         runMode = false;
         runBlock = null;
         locked.clear();
+        voidMode = false;
+        voidBlock = null;
+        found.clear();
         current = previous = lost = null;
         try {
             diceUsed = Files.exists(diceFile(server));
+            if (Files.exists(voidFile(server)))
+                for (String id : Files.readAllLines(voidFile(server)))
+                    found.add(BuiltInRegistries.BLOCK.getValue(Identifier.parse(id)));
             if (Files.exists(lockFile(server)))
                 for (String slot : Files.readAllLines(lockFile(server))) locked.add(Integer.parseInt(slot));
             if (Files.exists(historyFile(server))) history.addAll(Files.readAllLines(historyFile(server)));
