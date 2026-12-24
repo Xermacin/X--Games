@@ -86,21 +86,21 @@ public class Blockspiel implements ModInitializer {
     private record Task(String type, String id, int amount, int minutes, String text) {}
 
     private static final List<Task> TASKS = List.of(
-            new Task("erfolg", "story/smelt_iron", 1, 4, "Erfolg: Eisen schmelzen"),
-            new Task("erfolg", "story/iron_tools", 1, 5, "Erfolg: Eisenspitzhacke"),
+            new Task("erfolg", "story/smelt_iron", 1, 5, "Erfolg: Eisen schmelzen"),
+            new Task("erfolg", "story/iron_tools", 1, 6, "Erfolg: Eisenspitzhacke"),
             new Task("erfolg", "husbandry/plant_seed", 1, 3, "Erfolg: Saat pflanzen"),
-            new Task("erfolg", "husbandry/breed_an_animal", 1, 4, "Erfolg: Tiere züchten"),
-            new Task("erfolg", "adventure/trade", 1, 5, "Erfolg: Mit Dorfbewohner handeln"),
-            new Task("item", "torch", 16, 3, "Crafte 16 Fackeln"),
-            new Task("item", "bread", 3, 4, "Crafte 3 Brote"),
-            new Task("item", "bucket", 1, 4, "Crafte einen Eimer"),
-            new Task("item", "shield", 1, 3, "Crafte ein Schild"),
-            new Task("item", "arrow", 8, 4, "Crafte 8 Pfeile"),
-            new Task("mob", "cow", 1, 2, "Finde eine Kuh"),
-            new Task("mob", "sheep", 1, 2, "Finde ein Schaf"),
-            new Task("mob", "creeper", 1, 3, "Finde einen Creeper"),
-            new Task("mob", "witch", 1, 4, "Finde eine Hexe"),
-            new Task("mob", "villager", 1, 4, "Finde einen Dorfbewohner"));
+            new Task("erfolg", "husbandry/breed_an_animal", 1, 5, "Erfolg: Tiere züchten"),
+            new Task("erfolg", "adventure/trade", 1, 8, "Erfolg: Mit Dorfbewohner handeln"),
+            new Task("item", "torch", 16, 4, "Crafte 16 Fackeln"),
+            new Task("item", "bread", 3, 5, "Crafte 3 Brote"),
+            new Task("item", "bucket", 1, 6, "Crafte einen Eimer"),
+            new Task("item", "shield", 1, 5, "Crafte ein Schild"),
+            new Task("item", "arrow", 8, 6, "Crafte 8 Pfeile"),
+            new Task("mob", "cow", 1, 3, "Finde eine Kuh"),
+            new Task("mob", "sheep", 1, 3, "Finde ein Schaf"),
+            new Task("mob", "creeper", 1, 4, "Finde einen Creeper"),
+            new Task("mob", "witch", 1, 8, "Finde eine Hexe"),
+            new Task("mob", "villager", 1, 8, "Finde einen Dorfbewohner"));
 
     private static final List<String> REWARDS = List.of(
             "iron_sword", "diamond_sword", "netherite_sword", "iron_pickaxe",
@@ -417,6 +417,10 @@ public class Blockspiel implements ModInitializer {
             possible.add(block);
         }
         voidBlock = possible.isEmpty() ? null : possible.get(random.nextInt(possible.size()));
+        if (voidBlock != null) {
+            int rarity = tier(voidBlock);   // 3, 5 oder 8 Minuten
+            ticksLeft = (rarity == 0 ? 3 : rarity == 1 ? 5 : 8) * 60 * 20;
+        }
     }
 
     private void tickVoid(MinecraftServer server) {
@@ -465,9 +469,19 @@ public class Blockspiel implements ModInitializer {
         }
         runBlock = possible.isEmpty() ? null : possible.get(random.nextInt(possible.size()));
         if (runBlock == null) return;
+        String path = BuiltInRegistries.BLOCK.getKey(runBlock).getPath();
+        ticksLeft = interval * craftPercent(path) / 100;
         for (ServerPlayer player : server.getPlayerList().getPlayers())
             crafted.put(player.getUUID(), craftCount(player));
         say(server, "Crafte: " + runBlock.getName().getString());
+    }
+
+    // 100 % = Holz und Stein, 150 % = Eisen, Wolle, Ofen-Zutaten, 200 % = Redstone, Diamant, Nether.
+    private static int craftPercent(String n) {
+        if (n.matches("jukebox|piston|note_block|tnt|hopper|bookshelf|lectern")) return 200;
+        if (n.matches("white_.*|lantern|campfire|smithing_table|stonecutter|blast_furnace|smoker|rail"
+                + "|iron_bars|flower_pot|grindstone|loom|cartography_table|fletching_table|hay_block")) return 150;
+        return 100;
     }
 
     private int craftCount(ServerPlayer player) {
@@ -619,6 +633,7 @@ public class Blockspiel implements ModInitializer {
     private Target pick(MinecraftServer server) {
         currentZone = zone(server);
         Set<Block> near = range > 0 ? nearby(server) : null;
+        Set<Block> underFeet = touched(server);
         // Gruppe -> Blockname -> Varianten
         Map<String, Map<String, Set<Block>>> targets = new LinkedHashMap<>();
         for (Block block : BuiltInRegistries.BLOCK) {
@@ -628,6 +643,7 @@ public class Blockspiel implements ModInitializer {
             if (!fits(n)) continue;
             if (EXCLUDED.contains(n) || n.endsWith("_concrete") || n.endsWith("_concrete_powder")) continue;
             if (near != null && !near.contains(block)) continue;
+            if (underFeet.contains(block)) continue;
             if (older.stream().anyMatch(t -> t.blocks().contains(block))) continue;
             if (banned.contains(block) || previous != null && previous.blocks().contains(block)) continue;
             String name = block.getName().getString();
@@ -650,7 +666,7 @@ public class Blockspiel implements ModInitializer {
         List<Block> others = new ArrayList<>();
         for (Block block : BuiltInRegistries.BLOCK) {
             String n = BuiltInRegistries.BLOCK.getKey(block).getPath();
-            if (!EXCLUDED.contains(n) && fits(n) && tier(block) == tier && !banned.contains(block)
+            if (!EXCLUDED.contains(n) && fits(n) && tier(block) == tier && !banned.contains(block) && !underFeet.contains(block)
                     && older.stream().noneMatch(t -> t.blocks().contains(block))) others.add(block);
         }
         Collections.shuffle(others, random);
@@ -721,6 +737,7 @@ public class Blockspiel implements ModInitializer {
 
         if (--ticksLeft <= 0) {
             previous = current != null ? current : lost;
+            lost = null;
             if (ultra && current != null) older.add(current);
             current = pick(server);
             ticksLeft = interval;
@@ -752,6 +769,18 @@ public class Blockspiel implements ModInitializer {
                 }
             }
         }
+    }
+
+    private Set<Block> touched(MinecraftServer server) {
+        Set<Block> result = new HashSet<>();
+        for (ServerPlayer player : server.getPlayerList().getPlayers()) {
+            AABB box = player.getBoundingBox().inflate(0.05);
+            for (BlockPos pos : BlockPos.betweenClosed(
+                    Mth.floor(box.minX), Mth.floor(box.minY), Mth.floor(box.minZ),
+                    Mth.floor(box.maxX), Mth.floor(box.maxY), Mth.floor(box.maxZ)))
+                result.add(player.level().getBlockState(pos).getBlock());
+        }
+        return result;
     }
 
     private boolean touches(ServerPlayer player, Set<Block> blocks) {
