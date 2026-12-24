@@ -30,6 +30,7 @@ import net.minecraft.server.level.ServerLevel;
 import net.minecraft.server.level.ServerPlayer;
 import net.minecraft.stats.Stats;
 import net.minecraft.util.Mth;
+import net.minecraft.world.entity.item.ItemEntity;
 import net.minecraft.world.Container;
 import net.minecraft.world.item.Item;
 import net.minecraft.world.item.ItemStack;
@@ -407,7 +408,9 @@ public class Blockspiel implements ModInitializer {
                     inventory.setItem(i, new ItemStack(blocker));
                     if (!old.isEmpty() && old.getItem() != blocker) {
                         inventory.add(old);
-                        if (!old.isEmpty()) player.drop(old, false);
+                        if (!old.isEmpty())
+                            player.level().addFreshEntity(new ItemEntity(player.level(),
+                                    player.getX(), player.getY(), player.getZ(), old));
                     }
                 }
             }
